@@ -31,6 +31,7 @@ from graph_push import router as graph_push_router, start_keeper as start_graph_
 from field import router as field_router
 import command_center
 import sphere
+import coastline
 
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
 
@@ -1269,7 +1270,7 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
 @app.get("/", response_class=HTMLResponse)
 @app.get("/sphere", response_class=HTMLResponse)
 def sphere_page(email: str = Depends(require_auth)):
-    """3D map of every task, project, source, contact and lead, plus Outlook unread."""
+    """Home: the 3D Coastline (projects as towers, today's musts as the lighthouse, inbox buoy, lead boats)."""
     import register as reg
     from datetime import datetime
     conn = get_connection()
@@ -1292,7 +1293,7 @@ def sphere_page(email: str = Depends(require_auth)):
     {page_head("Rowan · Home")}
     <body>
         {header_html(email, "sphere")}
-        {sphere.render(data, updated)}
+        {coastline.render(data, updated)}
     </body>
     </html>"""
 
@@ -1300,6 +1301,31 @@ def sphere_page(email: str = Depends(require_auth)):
 # ============================================================
 # MUST ACCOMPLISH (JSON, used by the Home page)
 # ============================================================
+
+@app.post("/api/task/{task_id}/done")
+def api_task_done(task_id: int, email: str = Depends(require_auth)):
+    """Close a task from the Home page without leaving it."""
+    import register as reg
+    t = reg.get_task(task_id)
+    if not t:
+        return JSONResponse({"ok": False, "error": "That task no longer exists."}, status_code=404)
+    if t["status"] == "open":
+        reg.complete_task(task_id)      # also completes the Outlook flag, if it came from one
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/task/{task_id}/push")
+def api_task_push(task_id: int, email: str = Depends(require_auth)):
+    """Push a task's due date 3 days (from today, if it's already late), same as /snooze."""
+    from datetime import timedelta
+    import register as reg
+    t = reg.get_task(task_id)
+    if not t or t["status"] != "open":
+        return JSONResponse({"ok": False, "error": "That task isn't open any more."}, status_code=404)
+    new_due = max(reg.today(), t["due_date"] or reg.today()) + timedelta(days=3)
+    reg.update_task(task_id, due_date=new_due)
+    return JSONResponse({"ok": True, "due": new_due.isoformat()})
+
 
 @app.get("/musts.json")
 def musts_json(email: str = Depends(require_auth)):
