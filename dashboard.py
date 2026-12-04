@@ -1052,6 +1052,15 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
     cur.close()
     conn.close()
 
+    tracker_link = ""
+    if project:
+        import tracker as _tracker
+        n_trackers = _tracker.project_tracker_count(project)
+        if n_trackers:
+            tracker_link = (f"<a href='/trackers?project={project}' class='tracker-link'>"
+                            f"<i class='ti ti-layout-kanban'></i> Project tracker{'s' if n_trackers > 1 else ''}"
+                            f" ({n_trackers}) →</a>")
+
     rag_colors = {"green": "#2bd4a0", "amber": "#f5a623", "red": "#FF5C8A"}
     tier_colors = {1: "#FF5C8A", 2: "#f5a623", 3: "#c792ea", 4: "#4FD1E8", 5: "#ABA6DD"}
 
@@ -1234,6 +1243,9 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
         .add-task .f-check input {{ width: auto !important; }}
         .add-task .opt {{ text-transform: none; letter-spacing: 0; }}
         .add-hint {{ font-size: 12px; color: #847FC0; }}
+        .tracker-link {{ display: inline-flex; gap: 6px; align-items: center; margin: 0 0 14px; font-size: 13px;
+            color: #E0B0FF; text-decoration: none; border: 1px solid #352F78; border-radius: 8px; padding: 7px 11px; }}
+        .tracker-link:hover {{ border-color: #B45CF0; }}
         .added-note {{ background: rgba(43,212,160,0.12); color: #2bd4a0; border-radius: 10px;
             padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }}
     </style>
@@ -1241,6 +1253,7 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
         <div class='container'>
             {cc_html}
             <div class='section-title' id='register' style='scroll-margin-top:16px;'>{esc(title)} ({len(tasks)})</div>
+            {tracker_link}
             {added_note}
             {add_task_html}
             <div class='filters'>{filters}</div>
@@ -1418,6 +1431,80 @@ def contracts_status(rid: int, email: str = Depends(require_auth)):
     import contracts
     r = contracts.get(rid)
     return JSONResponse({"ok": bool(r), "status": r["status"] if r else None})
+
+
+# ============================================================
+# TRACKERS (project trackers: cards by firm / workstream, we-owe / they-owe items)
+# ============================================================
+
+def _tracker_shell(title: str, body: str, email: str) -> str:
+    import tracker_page
+    return f"""<!DOCTYPE html>
+    <html lang='en'>
+    {page_head(_html.escape(title) + " · Rowan")}
+    <body>
+    <style>{command_center.CSS}{tracker_page.CSS}</style>
+        {header_html(email, "dashboard")}
+        <div class='container'>{body}</div>
+    </body>
+    </html>"""
+
+
+def _tracker_back(request: Request, tracker_id: int) -> str:
+    ref = request.headers.get("referer") or ""
+    marker = f"/trackers/{tracker_id}"
+    i = ref.find(marker)
+    back = ref[i:] if i >= 0 else marker
+    return back.split("#")[0]
+
+
+@app.get("/trackers", response_class=HTMLResponse)
+def trackers_list(project: int = 0, email: str = Depends(require_auth)):
+    import register as reg
+    import tracker
+    import tracker_page
+    rows = tracker.list_trackers(project)
+    name = reg.project_name(project) if project else None
+    return _tracker_shell("Trackers", tracker_page.list_page(rows, name, project), email)
+
+
+@app.get("/trackers/{tracker_id}", response_class=HTMLResponse)
+def tracker_view(tracker_id: int, section: str = "", owe: str = "", show: str = "open", q: str = "",
+                 email: str = Depends(require_auth)):
+    import register as reg
+    import tracker
+    import tracker_page
+    t = tracker.get_tracker(tracker_id)
+    if not t:
+        return RedirectResponse(url="/trackers", status_code=303)
+    siblings = tracker.list_trackers(t["project_id"]) if t["project_id"] else []
+    body = tracker_page.view_page(t, tracker.summary(t, reg.today()), reg.today(), siblings,
+                                  section=section, owe=owe, show=show, q=q)
+    return _tracker_shell(t["name"], body, email)
+
+
+@app.post("/trackers/{tracker_id}/items/{item_id}/toggle")
+def tracker_toggle(tracker_id: int, item_id: int, request: Request, email: str = Depends(require_auth)):
+    import tracker
+    tracker.toggle_item(tracker_id, item_id)
+    return RedirectResponse(url=_tracker_back(request, tracker_id) + f"#item-{item_id}", status_code=303)
+
+
+@app.post("/trackers/{tracker_id}/cards/{card_id}/status")
+def tracker_card_status(tracker_id: int, card_id: int, request: Request, status: str = Form(...),
+                        email: str = Depends(require_auth)):
+    import tracker
+    tracker.set_card_status(tracker_id, card_id, status)
+    return RedirectResponse(url=_tracker_back(request, tracker_id) + f"#card-{card_id}", status_code=303)
+
+
+@app.post("/trackers/{tracker_id}/cards/{card_id}/items/add")
+def tracker_item_add(tracker_id: int, card_id: int, request: Request, text: str = Form(""),
+                     owe: str = Form("we"), due_date: str = Form(""), make_task: str = Form(""),
+                     email: str = Depends(require_auth)):
+    import tracker
+    tracker.add_item(tracker_id, card_id, text, owe, due_date or None, make_task=bool(make_task))
+    return RedirectResponse(url=_tracker_back(request, tracker_id) + f"#card-{card_id}", status_code=303)
 
 
 # ============================================================
