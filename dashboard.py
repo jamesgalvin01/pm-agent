@@ -451,6 +451,7 @@ def add_task_from_dashboard(
     waiting_on: str = Form(""),
     priority: str = Form("medium"),
     blocking: str = Form(""),
+    milestone_id: int = Form(0),
     back: str = Form("/tasks"),
     email: str = Depends(require_auth),
 ):
@@ -471,6 +472,8 @@ def add_task_from_dashboard(
         priority=priority,
         source="dashboard",
     )
+    if milestone_id and project_id:
+        reg.set_task_group(result["id"], milestone_id)
     sep = "&" if "?" in back else "?"
     return RedirectResponse(url=f"{back}{sep}added={result['id']}", status_code=303)
 
@@ -514,11 +517,25 @@ def task_page(task_id: int, back: str = "", saved: int = 0, err: str = "", email
     errors = {"empty": "Write what happened, or pick Waiting on, Push date or Done."}
     body = task_log.page(t, reg.get_updates(task_id), back=_safe_back(back),
                          error=errors.get(err, ""), saved=bool(saved))
+    groups = reg.project_groups(t.get("project_id"))
+    if groups:
+        opts = "<option value='0'>No group</option>" + "".join(
+            f"<option value='{g['id']}'{' selected' if g['id'] == t.get('milestone_id') else ''}>"
+            f"{_html.escape(g['name'])}</option>" for g in groups)
+        body += f"""
+        <form method='post' action='/task/{task_id}/group' class='group-form'>
+            <input type='hidden' name='back' value='{_html.escape(_safe_back(back))}'>
+            <label><i class='ti ti-folders'></i> Group</label>
+            <select name='milestone_id' onchange='this.form.submit()'>{opts}</select>
+        </form>"""
     return f"""
     <html>
     {page_head(_html.escape(t["description"] or "Task") + " · Rowan")}
     <body>
-    <style>{command_center.CSS}{task_log.CSS}</style>
+    <style>{command_center.CSS}{task_log.CSS}
+        .group-form {{ display:flex; align-items:center; gap:10px; margin:18px 0; color:#9993D0; font-size:14px; }}
+        .group-form select {{ width:auto; }}
+    </style>
         {header_html(email, "dashboard")}
         <div class='container'>{body}</div>
     </body>
@@ -546,6 +563,16 @@ def task_add_update(
     if not saved:
         return RedirectResponse(url=f"/task/{task_id}?err=empty&back={quote(back)}", status_code=303)
     return RedirectResponse(url=f"/task/{task_id}?saved=1&back={quote(back)}", status_code=303)
+
+
+@app.post("/task/{task_id}/group")
+def task_set_group(task_id: int, milestone_id: int = Form(0), back: str = Form(""),
+                   email: str = Depends(require_auth)):
+    """Move a task into another group of its project (0 = no group)."""
+    from urllib.parse import quote
+    import register as reg
+    reg.set_task_group(task_id, milestone_id or None)
+    return RedirectResponse(url=f"/task/{task_id}?saved=1&back={quote(_safe_back(back))}", status_code=303)
 
 
 @app.post("/task/{task_id}/update/{update_id}/delete")
@@ -1010,7 +1037,7 @@ def emails_page(ok: int = 0, err: str = "", email: str = Depends(require_auth)):
 
 
 @app.get("/tasks", response_class=HTMLResponse)
-def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
+def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0, group: int = 0,
          email: str = Depends(require_auth)):
     """
     The action-item register. Open view = ranked (overdue, due in 48h, blocking,
@@ -1034,7 +1061,8 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
     else:
         sql = """SELECT t.id, t.description, t.due_date, t.priority, t.status, p.name AS project,
                         COALESCE(t.ball_in_court, 'me') AS ball_in_court, t.waiting_on,
-                        COALESCE(t.blocking, FALSE) AS blocking, t.source_url, NULL::int AS tier
+                        COALESCE(t.blocking, FALSE) AS blocking, t.source_url, NULL::int AS tier,
+                        t.milestone_id
                    FROM tasks t LEFT JOIN projects p ON t.project_id = p.id WHERE TRUE"""
         params = []
         if filter == "complete":
@@ -1052,6 +1080,17 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
     cur.close()
     conn.close()
 
+    # Task groups (milestones) for the selected project: chips to filter, headers to section the list.
+    groups = reg.project_groups(project) if project else []
+    group_names = {g["id"]: g["name"] for g in groups}
+    if group not in group_names:
+        group = 0
+    if group:
+        tasks = [t for t in tasks if t.get("milestone_id") == group]
+    elif groups:
+        order = {g["id"]: i for i, g in enumerate(groups)}
+        tasks = sorted(tasks, key=lambda t: order.get(t.get("milestone_id"), len(order)))  # stable
+
     rag_colors = {"green": "#2bd4a0", "amber": "#f5a623", "red": "#FF5C8A"}
     tier_colors = {1: "#FF5C8A", 2: "#f5a623", 3: "#c792ea", 4: "#4FD1E8", 5: "#ABA6DD"}
 
@@ -1059,8 +1098,10 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
                    if filter == "open" and not project and not ball else "")
 
     def link(**kw):
-        q = {"filter": filter, "project": project, "ball": ball}
+        q = {"filter": filter, "project": project, "ball": ball, "group": group}
         q.update(kw)
+        if "project" in kw:
+            q["group"] = kw.get("group", 0)
         return "/tasks?" + "&".join(f"{k}={v}" for k, v in q.items() if v not in ("", 0, None))
 
     projects_html = ""
@@ -1083,7 +1124,15 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
 
     tasks_html = ""
     cards_html = ""
+    current_group = object()
     for t in tasks:
+        if groups and not group and t.get("milestone_id") != current_group:
+            current_group = t.get("milestone_id")
+            gname = esc(group_names.get(current_group, "No group"))
+            gcount = sum(1 for x in tasks if x.get("milestone_id") == current_group)
+            tasks_html += (f"<tr class='group-row'><td colspan='7'><i class='ti ti-folder'></i> "
+                           f"{gname} <span>({gcount})</span></td></tr>")
+            cards_html += f"<div class='group-head'><i class='ti ti-folder'></i> {gname} <span>({gcount})</span></div>"
         task_url = f"/task/{t['id']}?back={back_q}"
         last_html = task_log.latest_line(latest.get(t["id"]), t["id"]).replace(
             f"href='/task/{t['id']}'", f"href='{task_url}'")
@@ -1173,6 +1222,10 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
                + chip("Mine", link(ball="me"), ball == "me")
                + chip("Waiting on others", link(ball="waiting"), ball == "waiting")
                + (chip("All projects", link(project=0), False) if project else ""))
+    if groups:
+        filters += ("<div class='group-chips'>" + chip("All groups", link(group=0), not group)
+                    + "".join(chip(f"{esc(g['name'])} ({g['open']})", link(group=g["id"]), group == g["id"])
+                              for g in groups) + "</div>")
 
     # Quick-add form. Defaults to the project whose register you're looking at.
     active_projects = reg.list_projects(active_only=True)
@@ -1181,6 +1234,9 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
     project_opts = "<option value='0'>No project</option>" + "".join(
         f"<option value='{p['id']}'{' selected' if p['id'] == project else ''}>{esc(p['name'] or '')}</option>"
         for p in active_projects)
+    group_select = ("<div><label>Group</label><select name='milestone_id'><option value='0'>No group</option>"
+                    + "".join(f"<option value='{g['id']}'{' selected' if g['id'] == group else ''}>{esc(g['name'])}</option>"
+                              for g in groups) + "</select></div>") if groups else ""
     added_note = (f"<div class='added-note'><i class='ti ti-check'></i> Task #{added} added</div>"
                   if added else "")
     add_task_html = f"""
@@ -1192,6 +1248,7 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
                         <input type='text' name='description' required autocomplete='off'
                                placeholder='e.g. Send GC the revised bid schedule'></div>
                     <div><label>Project</label><select name='project_id'>{project_opts}</select></div>
+                    {group_select}
                     <div><label>Due</label><input type='date' name='due_date'
                          title='Leave blank for {reg.DEFAULT_DUE_DAYS} days out'></div>
                     <div><label>Priority</label><select name='priority'>
@@ -1234,6 +1291,10 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
         .add-task .f-check input {{ width: auto !important; }}
         .add-task .opt {{ text-transform: none; letter-spacing: 0; }}
         .add-hint {{ font-size: 12px; color: #847FC0; }}
+        .group-chips {{ margin-top: 10px; }}
+        tr.group-row td {{ background: #2A2563; color: #E6E3FF; font-weight: 600; font-size: 14px; padding: 10px 12px; }}
+        tr.group-row span, .group-head span {{ color: #9993D0; font-weight: 400; }}
+        .group-head {{ color: #E6E3FF; font-weight: 600; font-size: 15px; margin: 18px 0 8px; }}
         .added-note {{ background: rgba(43,212,160,0.12); color: #2bd4a0; border-radius: 10px;
             padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }}
     </style>

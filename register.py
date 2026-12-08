@@ -198,7 +198,7 @@ def tier_sql(alias: str = "t") -> str:
 
 REGISTER_COLUMNS = f"""
     t.id, t.description, t.due_date, t.priority, t.status,
-    p.name AS project, t.project_id,
+    p.name AS project, t.project_id, t.milestone_id,
     COALESCE(t.ball_in_court, 'me') AS ball_in_court, t.waiting_on,
     COALESCE(t.blocking, FALSE) AS blocking, t.source, t.source_url,
     t.last_touched_at, t.created_at,
@@ -262,6 +262,39 @@ def exceptions() -> list:
 # ============================================================
 # PROJECTS
 # ============================================================
+
+def project_groups(project_id: int) -> list:
+    """A project's task groups (rows in `milestones`), in creation order, with open counts."""
+    if not project_id:
+        return []
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""SELECT m.id, m.name,
+                              (SELECT COUNT(*) FROM tasks t WHERE t.milestone_id = m.id AND t.status = 'open') AS open
+                         FROM milestones m WHERE m.project_id = %s ORDER BY m.id""", (int(project_id),))
+        return _rows(cur)
+    finally:
+        cur.close()
+        conn.close()
+
+
+def set_task_group(task_id: int, milestone_id) -> None:
+    """Move a task into a group (milestone) of its own project, or out of any group (None)."""
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        if milestone_id:
+            cur.execute("""UPDATE tasks t SET milestone_id = m.id FROM milestones m
+                            WHERE t.id = %s AND m.id = %s AND m.project_id = t.project_id""",
+                        (int(task_id), int(milestone_id)))
+        else:
+            cur.execute("UPDATE tasks SET milestone_id = NULL WHERE id = %s", (int(task_id),))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
 
 def list_projects(active_only: bool = True) -> list:
     conn = get_connection()
