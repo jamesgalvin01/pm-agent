@@ -652,7 +652,7 @@ function showCard(n){ let h=""; const r=n.ref;
   } else if(n.kind==="project"){ const p=r, list=tasks.filter(t=>t.p===p).sort((a,b)=>(b.late??-999)-(a.late??-999));
     h=`<div class="k">Project</div><h3>${esc(PROJECTS[p].name)}</h3><dl><dt>Open</dt><dd>${openBy[p]||0}</dd><dt>Past due</dt><dd>${lateBy[p]||0}</dd><dt>Waiting on others</dt><dd>${list.filter(t=>t.waiting).length}</dd><dt>Completed</dt><dd>${(doneBy[p]||0).toLocaleString()}</dd></dl>`
       + (list.length?`<ul>${list.slice(0,6).map(t=>`<li>${esc(t.desc)} ${taskLink(t)} <span style="color:${t.overdue?"var(--crit)":"var(--muted)"}">· ${lateText(t)}</span></li>`).join("")}</ul>`:"")
-      + `<p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">${state.project===p?"":`<button class="chip on" data-iso="${p}">Show only this project</button>`}${p?`<a href="/tasks?project=${p}#register" style="align-self:center">Open register →</a>`:""}</p>`;
+      + `<p style="margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap">${state.project===p?"":`<button class="chip on" data-iso="${p}">Show only this project</button>`}${p?`<a href="/projects/${p}" style="align-self:center">Open project →</a>`:""}</p>`;
   } else if(n.kind==="source"){ const open = tasks.filter(t=>t.src===r).sort((a,b)=>(b.late??-999)-(a.late??-999));
     h=`<div class="k" style="color:${r==="out"?"var(--cyan)":"var(--warn)"}">Where tasks come from</div><h3>${esc(SOURCES[r].name)}</h3><p class="why">${esc(SOURCES[r].desc)}</p>
       <dl><dt>Items captured, all time</dt><dd>${(srcCount[r]||0).toLocaleString()}</dd><dt>Still open</dt><dd>${open.length}${open.filter(t=>t.overdue).length?` · <span style="color:var(--crit)">${open.filter(t=>t.overdue).length} past due</span>`:""}</dd></dl>`
