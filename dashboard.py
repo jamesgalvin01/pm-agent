@@ -1263,6 +1263,21 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
                 <div class='add-hint'>Blank due date = {reg.DEFAULT_DUE_DAYS} days out.</div>
             </details>"""
 
+    # Files and links saved to the selected project. The newest few show; the rest fold away.
+    files_html = ""
+    files = reg.project_files(project) if project else []
+    if files:
+        def file_row(f):
+            added = f["created_at"].strftime("%b %d, %Y") if f["created_at"] else ""
+            icon = "ti-photo" if f["kind"] == "photo" else "ti-file-text"
+            return (f"<a class='pf-row' href='{esc(f['web_url'])}' target='_blank' rel='noopener'>"
+                    f"<i class='ti {icon}'></i><span class='pf-name'>{esc(f['file_name'] or 'Untitled')}</span>"
+                    f"<span class='pf-date'>{added}</span></a>")
+        shown, more = files[:5], files[5:]
+        files_html = ("<div class='pfiles'><div class='pf-head'>Files</div>" + "".join(file_row(f) for f in shown)
+                      + (f"<details><summary>Show {len(more)} more</summary>"
+                         + "".join(file_row(f) for f in more) + "</details>" if more else "") + "</div>")
+
     today_items = reg.get_register(limit=5)
     cc_html = command_center.render(
         cc_data, today_items, link, selected_project=project, latest=reg.latest_updates([t["id"] for t in today_items]),
@@ -1295,6 +1310,15 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
         tr.group-row td {{ background: #2A2563; color: #E6E3FF; font-weight: 600; font-size: 14px; padding: 10px 12px; }}
         tr.group-row span, .group-head span {{ color: #9993D0; font-weight: 400; }}
         .group-head {{ color: #E6E3FF; font-weight: 600; font-size: 15px; margin: 18px 0 8px; }}
+        .pfiles {{ background: #2A2563; border-radius: 12px; padding: 12px 16px; margin: 0 0 18px; }}
+        .pf-head {{ color: #9993D0; font-size: 13px; margin-bottom: 4px; }}
+        .pf-row {{ display: flex; align-items: center; gap: 10px; padding: 8px 0; color: #E6E3FF;
+            text-decoration: none; font-size: 14px; }}
+        .pf-row:hover .pf-name {{ text-decoration: underline; }}
+        .pf-row i {{ color: #FF8FC4; }}
+        .pf-name {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
+        .pf-date {{ color: #9993D0; font-size: 12px; white-space: nowrap; }}
+        .pfiles summary {{ cursor: pointer; color: #9993D0; font-size: 13px; padding: 6px 0; }}
         .added-note {{ background: rgba(43,212,160,0.12); color: #2bd4a0; border-radius: 10px;
             padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }}
     </style>
@@ -1302,6 +1326,7 @@ def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0,
         <div class='container'>
             {cc_html}
             <div class='section-title' id='register' style='scroll-margin-top:16px;'>{esc(title)} ({len(tasks)})</div>
+            {files_html}
             {added_note}
             {add_task_html}
             <div class='filters'>{filters}</div>
