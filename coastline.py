@@ -555,7 +555,7 @@ function openProject(id, flashId){
   BANDS.forEach(([b,label]) => { const l = list.filter(t => t.band === b); if(!l.length) return;
     bd += `<div class="sec" style="color:${C[b]}"><i style="background:${C[b]}"></i>${label} · ${l.length}</div>` + l.map(t => taskRow(t)).join(""); });
   if(!bd) bd = `<div class="empty">Nothing open here. 🎉</div>`;
-  showSheet(hd, bd, `<a href="/tasks">Open the full register →</a>`);
+  showSheet(hd, bd, `<a href="/projects/${id}">Open the project →</a>`);
   if(flashId) flashRow(flashId);
 }
 function openList(kind){
@@ -563,7 +563,7 @@ function openList(kind){
   const title = {open:"Everything open", late:"Past due", wait:"Waiting on others"}[kind];
   const list = sortTasks(tasks.filter(f)); sheetCtx = {type:"list", kind}; setSel(null);
   const hd = `<div class="k">All projects</div><h3>${title}</h3><div class="pills"><span class="pill"><b>${list.length}</b> item${list.length===1?"":"s"}</span></div>`;
-  showSheet(hd, list.map(t => taskRow(t, true)).join("") || `<div class="empty">Nothing here. 🎉</div>`, `<a href="/tasks">Open the full register →</a>`);
+  showSheet(hd, list.map(t => taskRow(t, true)).join("") || `<div class="empty">Nothing here. 🎉</div>`, `<a href="/projects?view=all">Open all tasks →</a>`);
 }
 function mustRows(){
   if(!MUSTS) return `<p class="note">Couldn't load today's list.</p>`;

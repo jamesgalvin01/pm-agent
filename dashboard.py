@@ -2,7 +2,7 @@ import os
 import html as _html
 from urllib.parse import quote_plus
 from typing import Optional
-from fastapi import FastAPI, Request, Form, Depends, HTTPException, UploadFile, File, BackgroundTasks
+from fastapi import FastAPI, Request, Form, Depends, HTTPException, Query, UploadFile, File, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 import uvicorn
 
@@ -32,6 +32,7 @@ from field import router as field_router
 import command_center
 import sphere
 import coastline
+import projects_page
 
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
 
@@ -260,7 +261,7 @@ def header_html(email: str, active: str) -> str:
             </div>
             <nav>
                 <a href='/' class='{cls("sphere")}'>Home</a>
-                <a href='/tasks' class='{cls("dashboard")}'>Tasks</a>
+                <a href='/projects' class='{cls("projects")}'>Projects</a>
                 <a href='/leads' class='{cls("leads")}'>Leads</a>
                 <a href='/emails' class='{cls("emails")}'>Email</a>
                 <a href='/meetings' class='{cls("meetings")}'>Meetings</a>
@@ -438,7 +439,7 @@ def logout():
 def complete_task(task_id: int, request: Request, email: str = Depends(require_auth)):
     import register as reg
     reg.complete_task(task_id)          # also completes the Outlook flag, if it came from one
-    back = request.headers.get("referer") or "/tasks"
+    back = request.headers.get("referer") or "/projects"
     return RedirectResponse(url=back, status_code=303)
 
 
@@ -452,7 +453,7 @@ def add_task_from_dashboard(
     priority: str = Form("medium"),
     blocking: str = Form(""),
     milestone_id: int = Form(0),
-    back: str = Form("/tasks"),
+    back: str = Form("/projects"),
     email: str = Depends(require_auth),
 ):
     """Add a task straight from the Dashboard tab. Blank due date = the 7-day default;
@@ -460,7 +461,7 @@ def add_task_from_dashboard(
     import register as reg
     desc = description.strip()
     if not back.startswith("/") or back.startswith("//"):
-        back = "/tasks"
+        back = "/projects"
     if not desc:
         return RedirectResponse(url=back, status_code=303)
     result = reg.add_task(
@@ -486,11 +487,11 @@ def snooze_task(task_id: int, request: Request, email: str = Depends(require_aut
     t = reg.get_task(task_id)
     if t and t["status"] == "open":
         reg.update_task(task_id, due_date=max(reg.today(), t["due_date"] or reg.today()) + timedelta(days=3))
-    return RedirectResponse(url=request.headers.get("referer") or "/tasks", status_code=303)
+    return RedirectResponse(url=request.headers.get("referer") or "/projects", status_code=303)
 
 
 @app.post("/reopen/{task_id}")
-def reopen_task(task_id: int, email: str = Depends(require_auth)):
+def reopen_task(task_id: int, request: Request, email: str = Depends(require_auth)):
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("UPDATE tasks SET status = 'open', completed_at = NULL, last_touched_at = NOW() WHERE id = %s",
@@ -498,10 +499,10 @@ def reopen_task(task_id: int, email: str = Depends(require_auth)):
     conn.commit()
     cur.close()
     conn.close()
-    return RedirectResponse(url="/tasks", status_code=303)
+    return RedirectResponse(url=request.headers.get("referer") or "/projects", status_code=303)
 
 
-def _safe_back(back: str, default: str = "/tasks#register") -> str:
+def _safe_back(back: str, default: str = "/projects?view=all") -> str:
     back = (back or "").strip()
     return back if back.startswith("/") and not back.startswith("//") else default
 
@@ -513,7 +514,7 @@ def task_page(task_id: int, back: str = "", saved: int = 0, err: str = "", email
     import task_log
     t = reg.get_task(task_id)
     if not t:
-        return RedirectResponse(url="/tasks#register", status_code=303)
+        return RedirectResponse(url="/projects?view=all", status_code=303)
     errors = {"empty": "Write what happened, or pick Waiting on, Push date or Done."}
     body = task_log.page(t, reg.get_updates(task_id), back=_safe_back(back),
                          error=errors.get(err, ""), saved=bool(saved))
@@ -536,7 +537,7 @@ def task_page(task_id: int, back: str = "", saved: int = 0, err: str = "", email
         .group-form {{ display:flex; align-items:center; gap:10px; margin:18px 0; color:#9993D0; font-size:14px; }}
         .group-form select {{ width:auto; }}
     </style>
-        {header_html(email, "dashboard")}
+        {header_html(email, "projects")}
         <div class='container'>{body}</div>
     </body>
     </html>"""
@@ -1036,317 +1037,71 @@ def emails_page(ok: int = 0, err: str = "", email: str = Depends(require_auth)):
     </html>"""
 
 
-@app.get("/tasks", response_class=HTMLResponse)
-def home(filter: str = "open", project: int = 0, ball: str = "", added: int = 0, group: int = 0,
-         email: str = Depends(require_auth)):
-    """
-    The action-item register. Open view = ranked (overdue, due in 48h, blocking,
-    stale waiting-on, rest). ?project=<id> narrows it to one project's register;
-    ?ball=me|waiting splits your to-dos from what others owe you.
-    """
-    import register as reg
-    reg.ensure_register_schema()
-    esc = _html.escape
-
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT id, name, status, rag_status FROM projects ORDER BY name")
-    projects = cur.fetchall()
-    cur.execute("SELECT COUNT(*) FROM tasks WHERE status = 'open'")
-    open_count = cur.fetchone()[0]
-    cc_data = command_center.gather(cur, reg.today())
-
-    if filter == "open":
-        tasks = reg.get_register(project=project or None, ball=ball or None)
-    else:
-        sql = """SELECT t.id, t.description, t.due_date, t.priority, t.status, p.name AS project,
-                        COALESCE(t.ball_in_court, 'me') AS ball_in_court, t.waiting_on,
-                        COALESCE(t.blocking, FALSE) AS blocking, t.source_url, NULL::int AS tier,
-                        t.milestone_id
-                   FROM tasks t LEFT JOIN projects p ON t.project_id = p.id WHERE TRUE"""
-        params = []
-        if filter == "complete":
-            sql += " AND t.status = 'complete'"
-        if project:
-            sql += " AND t.project_id = %s"
-            params.append(project)
-        if ball:
-            sql += " AND COALESCE(t.ball_in_court, 'me') = %s"
-            params.append(ball)
-        sql += " ORDER BY t.status ASC, t.completed_at DESC NULLS LAST, t.due_date ASC NULLS LAST LIMIT 300"
-        cur.execute(sql, params)
-        cols = [c.name for c in cur.description]
-        tasks = [dict(zip(cols, r)) for r in cur.fetchall()]
-    cur.close()
-    conn.close()
-
-    # Task groups (milestones) for the selected project: chips to filter, headers to section the list.
-    groups = reg.project_groups(project) if project else []
-    group_names = {g["id"]: g["name"] for g in groups}
-    if group not in group_names:
-        group = 0
-    if group:
-        tasks = [t for t in tasks if t.get("milestone_id") == group]
-    elif groups:
-        order = {g["id"]: i for i, g in enumerate(groups)}
-        tasks = sorted(tasks, key=lambda t: order.get(t.get("milestone_id"), len(order)))  # stable
-
-    rag_colors = {"green": "#2bd4a0", "amber": "#f5a623", "red": "#FF5C8A"}
-    tier_colors = {1: "#FF5C8A", 2: "#f5a623", 3: "#c792ea", 4: "#4FD1E8", 5: "#ABA6DD"}
-
-    open_active = ("outline:2px solid #FF8FC4;"
-                   if filter == "open" and not project and not ball else "")
-
-    def link(**kw):
-        q = {"filter": filter, "project": project, "ball": ball, "group": group}
-        q.update(kw)
-        if "project" in kw:
-            q["group"] = kw.get("group", 0)
-        return "/tasks?" + "&".join(f"{k}={v}" for k, v in q.items() if v not in ("", 0, None))
-
-    projects_html = ""
-    for p in projects:
-        color = rag_colors.get(p[3], "#ABA6DD")
-        rag_label = str(p[3]).upper() if p[3] else "NO STATUS"
-        active = "outline:2px solid #FF8FC4;" if project == p[0] else ""
-        projects_html += f"""
-        <a href='{link(project=p[0])}' class='card' style='text-decoration:none;color:inherit;{active}'>
-            <div class='rag-bar' style='background:{color};'></div>
-            <h3>{esc(p[1] or '')}</h3>
-            <span class='rag-pill' style='color:{color};background:{color}1f;'>● {rag_label}</span>
-            <p class='meta'>{esc(p[2] or '')}</p>
-        </a>"""
-
-    from urllib.parse import quote
-    import task_log
-    latest = reg.latest_updates([t["id"] for t in tasks])
-    back_q = quote(link() + "#register")
-
-    tasks_html = ""
-    cards_html = ""
-    current_group = object()
-    for t in tasks:
-        if groups and not group and t.get("milestone_id") != current_group:
-            current_group = t.get("milestone_id")
-            gname = esc(group_names.get(current_group, "No group"))
-            gcount = sum(1 for x in tasks if x.get("milestone_id") == current_group)
-            tasks_html += (f"<tr class='group-row'><td colspan='7'><i class='ti ti-folder'></i> "
-                           f"{gname} <span>({gcount})</span></td></tr>")
-            cards_html += f"<div class='group-head'><i class='ti ti-folder'></i> {gname} <span>({gcount})</span></div>"
-        task_url = f"/task/{t['id']}?back={back_q}"
-        last_html = task_log.latest_line(latest.get(t["id"]), t["id"]).replace(
-            f"href='/task/{t['id']}'", f"href='{task_url}'")
-        is_complete = t["status"] == "complete"
-        action_btn = f"""
-            <form method='post' action='/reopen/{t["id"]}' style='display:inline'>
-                <button type='submit' class='btn btn-reopen'><i class='ti ti-rotate'></i> Reopen</button>
-            </form>""" if is_complete else f"""
-            <form method='post' action='/complete/{t["id"]}' style='display:inline'>
-                <button type='submit' class='btn btn-done'><i class='ti ti-check'></i> Done</button>
-            </form>"""
-        desc = f"<a class='task-link' href='{task_url}'>{esc(t['description'] or '')}</a>"
-        if t.get("source_url"):
-            _mtg = t["source_url"].startswith("/meetings/")
-            _tgt = "" if _mtg else " target='_blank'"
-            _ttl = "Open the meeting" if _mtg else "Open the email"
-            _ico = "ti-users-group" if _mtg else "ti-mail"
-            desc += (f" <a href='{esc(t['source_url'])}'{_tgt} title='{_ttl}' style='color:#FF8FC4;'>"
-                     f"<i class='ti {_ico}'></i></a>")
-        if t.get("blocking"):
-            desc += " <span style='color:#c792ea;font-size:12px;'>blocking</span>"
-        task_text = f"<s>{desc}</s>" if is_complete else desc
-        court = (f"Waiting: {esc(t['waiting_on'])}" if t.get("waiting_on") else "Waiting") \
-            if t.get("ball_in_court") == "waiting" else "You"
-        tier = t.get("tier")
-        tier_html = (f"<span class='prio' style='color:{tier_colors[tier]};'>● {reg.TIER_LABELS[tier]}</span>"
-                     if tier else "<span style='color:#847FC0;'>—</span>")
-        tasks_html += f"""
-        <tr class='{"complete" if is_complete else ""}'>
-            <td style='color:#9993D0;'>#{t["id"]}</td>
-            <td>{task_text}{last_html}</td>
-            <td style='color:#9993D0;'>{esc(t.get("project") or "No project")}</td>
-            <td style='color:#9993D0;'>{court}</td>
-            <td style='color:#9993D0;'>{reg.short_date(t["due_date"]) if t["due_date"] else "—"}</td>
-            <td>{tier_html}</td>
-            <td style='white-space:nowrap;'><a class='btn btn-log' href='{task_url}'><i class='ti ti-message-plus'></i> Update</a> {action_btn}</td>
-        </tr>"""
-
-        # Phone card for the same task
-        meta = [esc(t.get("project") or "No project"), court]
-        if t["due_date"]:
-            meta.append(f"due {reg.short_date(t['due_date'])}")
-        color = tier_colors.get(tier, "#4A4396")
-        _mtg = (t.get("source_url") or "").startswith("/meetings/")
-        _tgt = "" if _mtg else " target='_blank'"
-        _ico = "ti-users-group" if _mtg else "ti-mail"
-        email_link = (f" <a href='{esc(t['source_url'])}'{_tgt} style='color:#B45CF0;'>"
-                      f"<i class='ti {_ico}'></i></a>") if t.get("source_url") else ""
-        if is_complete:
-            buttons = f"""
-                <form method='post' action='/reopen/{t["id"]}'><button class='t-open'><i class='ti ti-rotate'></i> Reopen</button></form>
-                <a class='t-log' href='{task_url}'><i class='ti ti-message-2'></i> Log</a>"""
-        else:
-            buttons = f"""
-                <form method='post' action='/complete/{t["id"]}'><button class='t-done'><i class='ti ti-check'></i> Done</button></form>
-                <a class='t-log' href='{task_url}'><i class='ti ti-message-plus'></i> Update</a>
-                <form method='post' action='/snooze/{t["id"]}'><button class='t-snooze'><i class='ti ti-clock-plus'></i> +3 days</button></form>"""
-        tier_line = (f"<div class='t-tier' style='color:{color};'>{reg.TIER_LABELS[tier]}</div>"
-                     if tier and tier < 5 else "")
-        blocking = " · <span style='color:#c792ea;'>blocking</span>" if t.get("blocking") else ""
-        cards_html += f"""
-        <div class='tcard {"complete" if is_complete else ""}' style='border-left-color:{color};'>
-            <div class='t-top'>
-                <div class='t-desc'><a class='task-link' href='{task_url}'>{esc(t["description"] or "")}</a>{email_link}</div>
-                <div class='t-id'>#{t["id"]}</div>
-            </div>
-            <div class='t-meta'>{" · ".join(meta)}{blocking}</div>
-            {last_html}
-            {tier_line}
-            <div class='t-actions'>{buttons}</div>
-        </div>"""
-    if not tasks:
-        tasks_html = "<tr><td colspan='7' class='empty'>Nothing here.</td></tr>"
-        cards_html = "<div class='empty'>Nothing here.</div>"
-
-    def chip(label, href, on):
-        return f"<a href='{href}' class='filter-btn {'active' if on else ''}'>{label}</a>"
-
-    title = "Master register"
-    if project:
-        title = next((f"{p[1]} register" for p in projects if p[0] == project), "Project register")
-    filters = (chip("Open, ranked", link(filter="open"), filter == "open")
-               + chip("Completed", link(filter="complete"), filter == "complete")
-               + chip("All", link(filter="all"), filter == "all")
-               + "<span class='filter-gap' style='display:inline-block;width:18px;'></span>"
-               + chip("Everyone", link(ball=""), not ball)
-               + chip("Mine", link(ball="me"), ball == "me")
-               + chip("Waiting on others", link(ball="waiting"), ball == "waiting")
-               + (chip("All projects", link(project=0), False) if project else ""))
-    if groups:
-        filters += ("<div class='group-chips'>" + chip("All groups", link(group=0), not group)
-                    + "".join(chip(f"{esc(g['name'])} ({g['open']})", link(group=g["id"]), group == g["id"])
-                              for g in groups) + "</div>")
-
-    # Quick-add form. Defaults to the project whose register you're looking at.
-    active_projects = reg.list_projects(active_only=True)
-    if project and not any(p["id"] == project for p in active_projects):
-        active_projects += [{"id": p[0], "name": p[1]} for p in projects if p[0] == project]
-    project_opts = "<option value='0'>No project</option>" + "".join(
-        f"<option value='{p['id']}'{' selected' if p['id'] == project else ''}>{esc(p['name'] or '')}</option>"
-        for p in active_projects)
-    group_select = ("<div><label>Group</label><select name='milestone_id'><option value='0'>No group</option>"
-                    + "".join(f"<option value='{g['id']}'{' selected' if g['id'] == group else ''}>{esc(g['name'])}</option>"
-                              for g in groups) + "</select></div>") if groups else ""
-    added_note = (f"<div class='added-note'><i class='ti ti-check'></i> Task #{added} added</div>"
-                  if added else "")
-    add_task_html = f"""
-            <details class='add-task'>
-                <summary><i class='ti ti-plus'></i> Add a task</summary>
-                <form method='post' action='/tasks/add' class='add-form'>
-                    <input type='hidden' name='back' value='{esc(link())}'>
-                    <div class='f-wide'><label>Task</label>
-                        <input type='text' name='description' required autocomplete='off'
-                               placeholder='e.g. Send GC the revised bid schedule'></div>
-                    <div><label>Project</label><select name='project_id'>{project_opts}</select></div>
-                    {group_select}
-                    <div><label>Due</label><input type='date' name='due_date'
-                         title='Leave blank for {reg.DEFAULT_DUE_DAYS} days out'></div>
-                    <div><label>Priority</label><select name='priority'>
-                        <option value='high'>High</option>
-                        <option value='medium' selected>Medium</option>
-                        <option value='low'>Low</option></select></div>
-                    <div><label>Waiting on <span class='opt'>(optional)</span></label>
-                        <input type='text' name='waiting_on' placeholder='Blank = yours'></div>
-                    <div class='f-check'><label><input type='checkbox' name='blocking' value='1'> Blocking</label></div>
-                    <button type='submit'><i class='ti ti-plus'></i> Add task</button>
-                </form>
-                <div class='add-hint'>Blank due date = {reg.DEFAULT_DUE_DAYS} days out.</div>
-            </details>"""
-
-    # Files and links saved to the selected project. The newest few show; the rest fold away.
-    files_html = ""
-    files = reg.project_files(project) if project else []
-    if files:
-        def file_row(f):
-            added = f["created_at"].strftime("%b %d, %Y") if f["created_at"] else ""
-            icon = "ti-photo" if f["kind"] == "photo" else "ti-file-text"
-            return (f"<a class='pf-row' href='{esc(f['web_url'])}' target='_blank' rel='noopener'>"
-                    f"<i class='ti {icon}'></i><span class='pf-name'>{esc(f['file_name'] or 'Untitled')}</span>"
-                    f"<span class='pf-date'>{added}</span></a>")
-        shown, more = files[:5], files[5:]
-        files_html = ("<div class='pfiles'><div class='pf-head'>Files</div>" + "".join(file_row(f) for f in shown)
-                      + (f"<details><summary>Show {len(more)} more</summary>"
-                         + "".join(file_row(f) for f in more) + "</details>" if more else "") + "</div>")
-
-    today_items = reg.get_register(limit=5)
-    cc_html = command_center.render(
-        cc_data, today_items, link, selected_project=project, latest=reg.latest_updates([t["id"] for t in today_items]),
-        tier_colors=tier_colors, tier_labels=reg.TIER_LABELS, short_date=reg.short_date)
-
+def _projects_shell(title: str, body: str, email: str) -> str:
     return f"""
     <html>
-    {page_head("Rowan Dashboard")}
+    {page_head(_html.escape(title) + " · Rowan")}
     <body>
-    <style>
-        {command_center.CSS}
-        {task_log.CSS}
-        .add-task {{ margin: 0 0 18px; }}
-        .add-task summary {{
-            list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
-            background: #B45CF0; color: #fff; padding: 10px 18px; border-radius: 10px;
-            font-size: 14px; font-weight: 500; user-select: none;
-        }}
-        .add-task summary::-webkit-details-marker {{ display: none; }}
-        .add-task[open] summary {{ background: #352F78; color: #E6E3FF; margin-bottom: 12px; }}
-        .add-task .add-form {{ margin-bottom: 6px; }}
-        .add-task .f-wide {{ flex: 1 1 320px; }}
-        .add-task .f-wide input {{ width: 100%; box-sizing: border-box; }}
-        .add-task .f-check label {{ display: flex; align-items: center; gap: 7px; text-transform: none;
-            letter-spacing: 0; font-size: 14px; color: #E6E3FF; padding: 9px 0; margin: 0; }}
-        .add-task .f-check input {{ width: auto !important; }}
-        .add-task .opt {{ text-transform: none; letter-spacing: 0; }}
-        .add-hint {{ font-size: 12px; color: #847FC0; }}
-        .group-chips {{ margin-top: 10px; }}
-        tr.group-row td {{ background: #2A2563; color: #E6E3FF; font-weight: 600; font-size: 14px; padding: 10px 12px; }}
-        tr.group-row span, .group-head span {{ color: #9993D0; font-weight: 400; }}
-        .group-head {{ color: #E6E3FF; font-weight: 600; font-size: 15px; margin: 18px 0 8px; }}
-        .pfiles {{ background: #2A2563; border-radius: 12px; padding: 12px 16px; margin: 0 0 18px; }}
-        .pf-head {{ color: #9993D0; font-size: 13px; margin-bottom: 4px; }}
-        .pf-row {{ display: flex; align-items: center; gap: 10px; padding: 8px 0; color: #E6E3FF;
-            text-decoration: none; font-size: 14px; }}
-        .pf-row:hover .pf-name {{ text-decoration: underline; }}
-        .pf-row i {{ color: #FF8FC4; }}
-        .pf-name {{ flex: 1; min-width: 0; overflow-wrap: anywhere; }}
-        .pf-date {{ color: #9993D0; font-size: 12px; white-space: nowrap; }}
-        .pfiles summary {{ cursor: pointer; color: #9993D0; font-size: 13px; padding: 6px 0; }}
-        .added-note {{ background: rgba(43,212,160,0.12); color: #2bd4a0; border-radius: 10px;
-            padding: 10px 14px; margin: 0 0 14px; font-size: 14px; }}
-    </style>
-        {header_html(email, "dashboard")}
-        <div class='container'>
-            {cc_html}
-            <div class='section-title' id='register' style='scroll-margin-top:16px;'>{esc(title)} ({len(tasks)})</div>
-            {files_html}
-            {added_note}
-            {add_task_html}
-            <div class='filters'>{filters}</div>
-            <div class='tcards m-only'>{cards_html}</div>
-            <table class='d-only'>
-                <tr>
-                    <th>#</th>
-                    <th>Task</th>
-                    <th>Project</th>
-                    <th>Court</th>
-                    <th>Due</th>
-                    <th>Rank</th>
-                    <th>Action</th>
-                </tr>
-                {tasks_html}
-            </table>
-        </div>
+    <style>{projects_page.CSS}</style>
+        {header_html(email, "projects")}
+        <div class='container'><div class='pj'>{body}</div></div>
     </body>
     </html>"""
 
+
+def _latest(tasks: list) -> dict:
+    import register as reg
+    return reg.latest_updates([t["id"] for t in tasks])
+
+
+@app.get("/projects", response_class=HTMLResponse)
+def projects_list(view: str = "", show: str = "", ball: str = "", every: int = Query(0, alias="all"),
+                  added: int = 0, email: str = Depends(require_auth)):
+    """Every project; ?view=all is the master register (every open task, ranked)."""
+    import register as reg
+    if view != "all":
+        return _projects_shell("Projects", projects_page.render_list(projects_page.list_data()), email)
+    tasks = projects_page.completed() if show == "completed" else reg.get_register(ball=ball or None)
+    body = projects_page.render_tasks(
+        tasks, _latest(tasks), lambda **kw: projects_page.list_url(view="all", **kw),
+        show, ball, bool(every), added, projects=reg.list_projects(active_only=True))
+    return _projects_shell("All tasks", projects_page.render_all(body), email)
+
+
+@app.get("/projects/{project_id}", response_class=HTMLResponse)
+def project_detail(project_id: int, show: str = "", ball: str = "", group: int = 0,
+                   every: int = Query(0, alias="all"), added: int = 0, email: str = Depends(require_auth)):
+    """One project: its tasks plus notes, meetings, files, contract reviews and invoices."""
+    import register as reg
+    open_tasks = [t for t in reg.get_register(project=project_id or None)
+                  if project_id or t["project_id"] is None]
+    info = projects_page.project_info(project_id)
+    if not info:
+        return RedirectResponse(url="/projects", status_code=303)
+    if show == "completed":
+        tasks = projects_page.completed(project_id)
+    else:
+        tasks = [t for t in open_tasks if not ball or t["ball_in_court"] == ball]
+    groups = reg.project_groups(project_id)
+    if group not in {g["id"] for g in groups}:
+        group = 0
+    if group:
+        tasks = [t for t in tasks if t["milestone_id"] == group]
+    body = projects_page.render_tasks(
+        tasks, _latest(tasks), lambda **kw: projects_page.project_url(project_id, **kw),
+        show, ball, bool(every), added, project=project_id, groups=groups, group=group)
+    return _projects_shell(info["name"] or "Project",
+                           projects_page.render_project(info, projects_page.counts(open_tasks), body), email)
+
+
+@app.get("/tasks")
+def old_tasks_page(filter: str = "open", project: int = 0, ball: str = "", group: int = 0,
+                   email: str = Depends(require_auth)):
+    """The Tasks page became Projects; keep old links and bookmarks working."""
+    show = "completed" if filter == "complete" else ""
+    url = (projects_page.project_url(project, show=show, ball=ball, group=group) if project
+           else projects_page.list_url(view="all", show=show, ball=ball))
+    return RedirectResponse(url=url, status_code=303)
 
 
 # ============================================================

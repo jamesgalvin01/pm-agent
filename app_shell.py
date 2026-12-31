@@ -46,7 +46,7 @@ APP_HEAD = f"""
 
 TABS = (
     ("sphere", "/", "ti-building-skyscraper", "Home"),
-    ("dashboard", "/tasks", "ti-list-check", "Tasks"),
+    ("projects", "/projects", "ti-folders", "Projects"),
     ("leads", "/leads", "ti-target-arrow", "Leads"),
     ("emails", "/emails", "ti-mail", "Email"),
     ("meetings", "/meetings", "ti-users-group", "Meet"),
