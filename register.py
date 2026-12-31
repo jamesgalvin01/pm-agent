@@ -279,6 +279,27 @@ def project_groups(project_id: int) -> list:
         conn.close()
 
 
+def project_files(project_id: int) -> list:
+    """Files and links saved to a project (rows in `project_files` that have a link), newest first."""
+    if not project_id:
+        return []
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        # rowan_agent.ensure_extra_schema() creates this table, and may not have run yet
+        cur.execute("SELECT to_regclass('project_files') IS NOT NULL")
+        if not cur.fetchone()[0]:
+            return []
+        cur.execute("""SELECT id, kind, file_name, web_url, created_at
+                         FROM project_files
+                        WHERE project_id = %s AND web_url ILIKE 'http%%'
+                        ORDER BY created_at DESC NULLS LAST, id DESC""", (int(project_id),))
+        return _rows(cur)
+    finally:
+        cur.close()
+        conn.close()
+
+
 def set_task_group(task_id: int, milestone_id) -> None:
     """Move a task into a group (milestone) of its own project, or out of any group (None)."""
     conn = get_connection()
