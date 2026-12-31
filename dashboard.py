@@ -33,6 +33,7 @@ import command_center
 import sphere
 import coastline
 import projects_page
+import project_schedule
 
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
 
@@ -1042,7 +1043,7 @@ def _projects_shell(title: str, body: str, email: str) -> str:
     <html>
     {page_head(_html.escape(title) + " · Rowan")}
     <body>
-    <style>{projects_page.CSS}</style>
+    <style>{projects_page.CSS}{project_schedule.CSS}</style>
         {header_html(email, "projects")}
         <div class='container'><div class='pj'>{body}</div></div>
     </body>
@@ -1070,8 +1071,9 @@ def projects_list(view: str = "", show: str = "", ball: str = "", every: int = Q
 
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
 def project_detail(project_id: int, show: str = "", ball: str = "", group: int = 0,
-                   every: int = Query(0, alias="all"), added: int = 0, email: str = Depends(require_auth)):
-    """One project: its tasks plus notes, meetings, files, contract reviews and invoices."""
+                   every: int = Query(0, alias="all"), added: int = 0, sched: str = "now", saved: int = 0,
+                   err: str = "", was: str = "", email: str = Depends(require_auth)):
+    """One project: its schedule and tasks plus notes, meetings, files, contract reviews and invoices."""
     import register as reg
     open_tasks = [t for t in reg.get_register(project=project_id or None)
                   if project_id or t["project_id"] is None]
@@ -1091,7 +1093,43 @@ def project_detail(project_id: int, show: str = "", ball: str = "", group: int =
         tasks, _latest(tasks), lambda **kw: projects_page.project_url(project_id, **kw),
         show, ball, bool(every), added, project=project_id, groups=groups, group=group)
     return _projects_shell(info["name"] or "Project",
-                           projects_page.render_project(info, projects_page.counts(open_tasks), body), email)
+                           projects_page.render_project(info, projects_page.counts(open_tasks), body,
+                                                        _schedule_box(project_id, sched, bool(saved), err, was)), email)
+
+
+def _schedule_box(project_id: int, view: str, saved: bool, err: str, was: str) -> str:
+    """The project's schedule, or '' without one. A fault here shouldn't take the task list down with it."""
+    try:
+        return project_schedule.render(project_schedule.load(project_id), project_id, view, saved, err, was)
+    except Exception as e:
+        print(f"[schedule] project {project_id} failed to load: {e!r}")
+        return "<div class='sc-err' style='margin-bottom:20px'>The schedule couldn't be loaded.</div>"
+
+
+def _save_schedule(project_id: int, view: str, save) -> RedirectResponse:
+    """Run a save, then return to the schedule, saying how far the forecast completion moved."""
+    from urllib.parse import urlencode
+    before = project_schedule.load(project_id)
+    if not before:
+        return RedirectResponse(url=f"/projects/{project_id}", status_code=303)
+    err = save()
+    q = {"sched": view, "err": err} if err else {"sched": view, "saved": 1, "was": before["finish"] or ""}
+    return RedirectResponse(url=f"/projects/{project_id}?{urlencode(q)}#schedule", status_code=303)
+
+
+@app.post("/projects/{project_id}/schedule")
+def schedule_commencement(project_id: int, commencement: str = Form(""), sched: str = Form("now"),
+                          email: str = Depends(require_auth)):
+    """Move the Commencement Date, and every baseline date with it."""
+    return _save_schedule(project_id, sched, lambda: project_schedule.save_commencement(project_id, commencement))
+
+
+@app.post("/projects/{project_id}/schedule/{item_id}")
+async def schedule_update(project_id: int, item_id: int, request: Request, email: str = Depends(require_auth)):
+    """Record progress on one line: actual dates, % complete, a delivery, or a date that's been met."""
+    form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+    return _save_schedule(project_id, form.get("sched", "now"),
+                          lambda: project_schedule.save_item(project_id, item_id, form))
 
 
 @app.get("/tasks")

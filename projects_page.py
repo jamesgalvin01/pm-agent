@@ -3,7 +3,7 @@ projects_page.py: the Projects pages.
 
   /projects            every project, the ones with overdue work first
   /projects?view=all   the master register: every open task, ranked
-  /projects/<id>       one project: its tasks, notes, meetings, files,
+  /projects/<id>       one project: its schedule, tasks, notes, meetings, files,
                        contract reviews and invoices (0 = tasks with no project)
 
 Queries return plain dicts and the render functions take them, so the layout
@@ -404,7 +404,7 @@ def _panels(info: dict) -> str:
     return out
 
 
-def render_project(info: dict, c: dict, task_html: str) -> str:
+def render_project(info: dict, c: dict, task_html: str, schedule_html: str = "") -> str:
     bits = []
     if info.get("goal"):
         bits.append(f"Goal: {esc(info['goal'])}")
@@ -419,6 +419,7 @@ def render_project(info: dict, c: dict, task_html: str) -> str:
         <p class='pj-sum'>{c["open"]} open, <span{_late_class(c["late"])}>{c["late"]} overdue</span>, {c["waiting"]} waiting on others</p>{goal}</div>
         {field}
     </div>
+    {schedule_html}
     <div class='pj-cols'><div class='pj-main'>{task_html}</div>{side}</div>"""
 
 
