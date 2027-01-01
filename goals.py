@@ -1,5 +1,5 @@
 """
-goals.py: company goals, by year, for the panel on the Home page.
+goals.py: company goals, by year.
 
 A goal can have a number, a date, both or neither. kind says what the number means:
   reach   get to it; reached once progress is there. Without a number, it's checked off by hand
@@ -8,7 +8,7 @@ A goal can have a number, a date, both or neither. kind says what the number mea
   limit   stay at or under it; that only counts as reached once the time is up
 
 The unit comes from how the number is typed: "$1.5M", "20%" or plain "12".
-The panel itself is in coastline.py and the routes are in dashboard.py.
+The page is in goals_page.py and the routes are in dashboard.py. Home shows the count.
 """
 import os
 import re
@@ -86,18 +86,21 @@ def _item(r: dict, today: date) -> dict:
             # rounded down, so it never says 100% early
             "pct": None if target is None else min(100, int(progress * 100 / target)) if target else 100 * (progress > 0),
             "over": limit and progress > target,
-            "checkpoint": _checkpoint(r, target, progress, today) if r["kind"] == "build" and not reached else None,
+            "checkpoints": _checkpoints(r, target, progress, today) if r["kind"] == "build" else [],
             "due": r["due_date"].isoformat() if r["due_date"] else None, "reached": reached,
             "late": bool(r["due_date"] and r["due_date"] < today and not reached and not limit)}
 
 
-def _checkpoint(r: dict, target: float, progress: float, today: date) -> dict:
-    """The quarter-end to aim for: the earliest one that progress hasn't met, flagged when its date has passed."""
-    for n, (month, day) in enumerate(QUARTER_ENDS, 1):
-        amount = target if n == 4 else target * n / 4 if r["q1"] is None else float(r[QUARTERS[n - 1]])
-        if progress < amount:
-            end = date(r["year"], month, day)
-            return {"amount": round(amount, 2), "date": end.isoformat(), "behind": end < today}
+def _checkpoints(r: dict, target: float, progress: float, today: date) -> list:
+    """What the running total should be at each quarter-end, and whether it got there: met, missed, next or later."""
+    amounts = [target * n / 4 for n in (1, 2, 3)] if r["q1"] is None else [float(r[q]) for q in QUARTERS]
+    out, upcoming = [], False
+    for (month, day), amount in zip(QUARTER_ENDS, [*amounts, target]):
+        end = date(r["year"], month, day)
+        state = "met" if progress >= amount else "missed" if end < today else "later" if upcoming else "next"
+        upcoming = upcoming or state == "next"
+        out.append({"amount": round(amount, 2), "date": end.isoformat(), "state": state})
+    return out
 
 
 # ============================================================

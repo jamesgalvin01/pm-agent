@@ -1,5 +1,5 @@
 -- Company goals, by year (goals.py). Adds one new table and touches nothing else.
--- goals.ensure_schema() runs this file the first time the Home page loads, so it
+-- goals.ensure_schema() runs this file the first time Home or Goals loads, so it
 -- has to stay safe to run more than once.
 CREATE TABLE IF NOT EXISTS company_goals (
     id          SERIAL PRIMARY KEY,

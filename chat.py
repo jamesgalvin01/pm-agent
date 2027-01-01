@@ -310,6 +310,7 @@ def chat_page(email: str = Depends(require_auth)):
             </div>
             <nav>
                 <a href='/'>Home</a> · <a href='/projects'>Projects</a>
+                <a href='/goals'>Goals</a>
                 <a href='/leads'>Leads</a>
                 <a href='/emails'>Email</a>
                 <a href='/meetings'>Meetings</a>

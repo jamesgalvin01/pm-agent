@@ -263,6 +263,7 @@ def header_html(email: str, active: str) -> str:
             <nav>
                 <a href='/' class='{cls("sphere")}'>Home</a>
                 <a href='/projects' class='{cls("projects")}'>Projects</a>
+                <a href='/goals' class='{cls("goals")}'>Goals</a>
                 <a href='/leads' class='{cls("leads")}'>Leads</a>
                 <a href='/emails' class='{cls("emails")}'>Email</a>
                 <a href='/meetings' class='{cls("meetings")}'>Meetings</a>
@@ -1238,13 +1239,23 @@ def musts_change(must_id: int, action: str, email: str = Depends(require_auth)):
 
 
 # ============================================================
-# COMPANY GOALS (JSON, used by the Home page)
+# COMPANY GOALS
 # ============================================================
 
-@app.get("/goals.json")
-def goals_json(year: int = 0, email: str = Depends(require_auth)):
+@app.get("/goals", response_class=HTMLResponse)
+def goals_view(year: int = 0, email: str = Depends(require_auth)):
+    """The year's company goals. The page saves through the JSON routes below."""
     import goals
-    return JSONResponse(goals.for_page(year))
+    import goals_page
+    return f"""<!DOCTYPE html>
+    <html lang='en'>
+    {page_head("Goals · Rowan")}
+    <body>
+    <style>{projects_page.CSS}{goals_page.CSS}</style>
+        {header_html(email, "goals")}
+        <div class='container'><div class='pj'>{goals_page.render(goals.for_page(year))}</div></div>
+    </body>
+    </html>"""
 
 
 @app.post("/goals/add")
@@ -1265,7 +1276,7 @@ async def goals_change(goal_id: int, action: str, request: Request, email: str =
 
 
 def _goals_result(res: dict, year: int = 0) -> JSONResponse:
-    """The result plus the year's list as it now stands, for the panel to redraw from."""
+    """The result plus the year's list as it now stands, for the page to redraw from."""
     import goals
     if res.get("ok"):
         res = {**res, "list": goals.for_page(res.get("year") or year)}
