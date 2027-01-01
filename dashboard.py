@@ -1166,6 +1166,12 @@ def sphere_page(email: str = Depends(require_auth)):
     except Exception as e:
         print(f"[home] musts unavailable: {e}")
         data["musts"] = None
+    try:
+        import goals
+        data["goals"] = goals.for_page()
+    except Exception as e:
+        print(f"[home] goals unavailable: {e}")
+        data["goals"] = None
     updated = datetime.now(reg.ET).strftime("%-I:%M %p")
     return f"""<!DOCTYPE html>
     <html lang='en'>
@@ -1229,6 +1235,41 @@ def musts_change(must_id: int, action: str, email: str = Depends(require_auth)):
         return JSONResponse({"ok": False, "error": "Unknown action."}, status_code=404)
     res = fn(must_id)
     return JSONResponse({**res, "list": musts.for_page()}, status_code=200 if res.get("ok") else 400)
+
+
+# ============================================================
+# COMPANY GOALS (JSON, used by the Home page)
+# ============================================================
+
+@app.get("/goals.json")
+def goals_json(year: int = 0, email: str = Depends(require_auth)):
+    import goals
+    return JSONResponse(goals.for_page(year))
+
+
+@app.post("/goals/add")
+async def goals_add(request: Request, email: str = Depends(require_auth)):
+    import goals
+    return _goals_result(goals.add(await request.json()))
+
+
+@app.post("/goals/{goal_id}/{action}")
+async def goals_change(goal_id: int, action: str, request: Request, email: str = Depends(require_auth)):
+    import goals
+    body = await request.json()
+    fn = {"update": lambda: goals.update(goal_id, body), "remove": lambda: goals.remove(goal_id),
+          "done": lambda: goals.set_done(goal_id, True), "undo": lambda: goals.set_done(goal_id, False)}.get(action)
+    if not fn:
+        return JSONResponse({"ok": False, "error": "Unknown action."}, status_code=404)
+    return _goals_result(fn(), body.get("year"))
+
+
+def _goals_result(res: dict, year: int = 0) -> JSONResponse:
+    """The result plus the year's list as it now stands, for the panel to redraw from."""
+    import goals
+    if res.get("ok"):
+        res = {**res, "list": goals.for_page(res.get("year") or year)}
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
 
 # ============================================================

@@ -8,6 +8,8 @@ A night-time waterfront you can spin and tap, in place of the old Stacking plan:
     from any tower holding past-due work; the beacon on top is red / amber / green.
   * the lighthouse in the bay is today's Must Accomplish list: one ring per
     must, gold when done. Its beam turns gold when the day is topped out.
+  * the company goals panel (goals.py) tracks the year's goals; the forms to add
+    and update them are in the panel itself.
   * the cyan buoy is the Outlook inbox (unread count), the boats offshore are
     the lead pipeline (bigger boat = bigger contract, green sail = won).
 Tapping anything opens a plain list with big Done / +3 days / ★ Today buttons,
@@ -141,6 +143,37 @@ TEMPLATE = r"""
 #cst .lrow:hover{background:rgba(155,77,235,.16)}
 #cst .lrow small{color:var(--muted)}
 #cst .lrow .v{font-family:var(--mono)}
+#cst .goal{padding:8px 0;border-top:1px solid rgba(53,47,120,.6)}
+#cst .goal:first-child{border-top:0;padding-top:0}
+#cst .gtop{display:flex;align-items:flex-start;gap:8px}
+#cst .gchk{flex:none;width:26px;height:26px;margin-top:3px;border-radius:7px;border:1.5px solid #f8fafc;background:none;color:#14113A;font-weight:700;cursor:pointer;font-size:13px;line-height:1}
+#cst .goal.reached .gchk{background:var(--ok);border-color:var(--ok)}
+#cst .gmain{flex:1;min-width:0;min-height:32px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;background:none;border:0;color:var(--ink);text-align:left;font:inherit;font-size:13px;line-height:1.35;cursor:pointer;padding:4px 2px;border-radius:6px}
+#cst .gmain:hover{background:rgba(155,77,235,.16)}
+#cst .gmain span{overflow-wrap:anywhere}
+#cst .gmain .gpct{font-family:var(--mono);font-size:12px}
+#cst .gmain small{grid-column:1/-1;color:var(--muted);font-size:11.5px;margin-top:1px}
+#cst .goal.reached .gpct,#cst .gmain small .g{color:var(--ok)} #cst .gmain .r{color:var(--late)}
+#cst .gbar{position:relative;height:6px;margin:5px 2px 0;background:rgba(12,10,38,.8);border-radius:3px;overflow:hidden}
+#cst .gbar b{display:block;height:100%;background:linear-gradient(90deg,#FF4F8B,#9B4DEB)}
+#cst .gbar i{position:absolute;top:0;bottom:0;width:2px;background:#9993D0}
+#cst .goal.reached .gbar b,#cst .goal.limit .gbar b{background:var(--ok)}
+#cst .goal.over .gbar b{background:var(--late)}
+#cst .gform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end;padding:10px 2px 4px}
+#cst .gform label{font-size:11.5px;color:var(--muted)}
+#cst .gform .wide{grid-column:1/-1}
+#cst .gform input,#cst .gform select{display:block;width:100%;min-width:0;min-height:38px;margin-top:3px;background:rgba(12,10,38,.7);border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:7px 10px;font:inherit;font-size:13px;color-scheme:dark}
+#cst .gform input:focus,#cst .gform select:focus{outline:2px solid var(--accent);outline-offset:1px}
+#cst .gform .gq{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#cst .gform .gq[hidden]{display:none}
+#cst .gform .gq .note{grid-column:1/-1}
+#cst .gform .gbtns{display:flex;gap:6px;align-items:center}
+#cst .gform .gdel{margin-left:auto;color:#FF9FCC}
+#cst .gmsg{margin:6px 0 0;font-size:12px;color:#FF9FCC}
+#cst .gmsg:empty{display:none}
+#cst .gyears{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+#cst .gyears[hidden]{display:none}
+#cst #goalNew{margin-top:8px}
 #cst .note{font-size:11.5px;color:var(--muted);line-height:1.5;margin:0}
 #cst button:focus-visible,#cst a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:900px){
@@ -168,6 +201,7 @@ TEMPLATE = r"""
       <button class="stat wait" data-list="wait"><b id="sWait">0</b>waiting</button>
       <button class="stat gold" data-open="today"><b id="sToday">–</b>today</button>
       <button class="stat cy" data-open="inbox"><b id="sUnread">–</b>unread</button>
+      <button class="stat" id="goalStat"><b>–</b>goals</button>
     </div>
   </div>
   <div class="grid">
@@ -199,6 +233,13 @@ TEMPLATE = r"""
         <div id="mustList"></div>
         <form id="mustAdd" class="madd"><input id="mustInput" placeholder="Add a must, or a task # (e.g. 3772)" aria-label="Add a must" autocomplete="off"><button type="submit" class="chip on">Add</button></form>
         <p class="note" style="margin:6px 0 0">Resets 6 AM with your top register items; unfinished ones roll over. ★ any task to add it. Telegram: /musts, /must.</p>
+      </div>
+      <div class="panel" id="goalPanel">
+        <h2><div id="goalTitle">Company goals</div><span id="goalHead"></span></h2>
+        <div class="gyears" id="goalYears" hidden></div>
+        <div id="goalList"></div>
+        <p class="gmsg" id="goalMsg" role="alert"></p>
+        <button class="chip" id="goalNew">Add a goal</button>
       </div>
       <div class="panel"><h2>Projects <span>tap to fly there</span></h2><div id="projList"></div></div>
       <div class="panel"><h2>Lead pipeline <span id="pipeTotal"></span></h2><div id="leadList"></div></div>
@@ -675,6 +716,78 @@ $("mustAdd").addEventListener("submit", e => { e.preventDefault(); const v = $("
   const id = /^#?\d+$/.test(v) ? +v.replace("#","") : null;
   mustApi("/musts/add", id ? {task_id:id} : {title:v}, j => "Added to today's list" + (j.bumped ? `; bumped: ${short(j.bumped,30)}` : "")).then(j => { if(j && j.ok) $("mustInput").value = ""; }); });
 
+// ---------- company goals ----------
+let GOALS = DATA.goals || null, goalOpen = null;      // goalOpen: the goal being edited, "new", or null
+const gNum = (v, unit) => (unit === "$" ? "$" : "") + v.toLocaleString("en-US", {maximumFractionDigits:2}) + (unit === "%" ? "%" : "");
+const gDate = d => fmtDate(d) + (+d.slice(0,4) === GOALS.year ? "" : ", " + d.slice(0,4));
+const GKINDS = [["reach","Reach a number"],["build","Build up, checked each quarter"],["limit","Stay at or under a number"]];
+const goalForm = () => $("goalList").querySelector("form");
+function goalFormHtml(g, typed){
+  const v = typed || (g ? {title:g.title, kind:g.kind, target:g.target==null ? "" : gNum(g.target, g.unit), progress:g.progress==null ? "" : gNum(g.progress, g.unit), due:g.due||"", year:GOALS.year,
+                              ...Object.fromEntries(g.quarters.map((q,i) => ["q"+(i+1), q==null ? "" : gNum(q, g.unit)]))}
+                        : {title:"", kind:"reach", target:"", progress:"", due:"", year:GOALS.year, q1:"", q2:"", q3:""});
+  const field = (label, name, extra, cls) => `<label class="${cls||""}">${label}<input name="${name}" value="${esc(v[name])}" autocomplete="off" ${extra||""}></label>`;
+  return `<form class="gform">${field("Goal", "title", 'required maxlength="200"', "wide")}
+    <label class="wide">Type<select name="kind">${GKINDS.map(([k,t]) => `<option value="${k}"${k === v.kind ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+    ${field("Number", "target", 'placeholder="$, % or a count"')}${field("So far", "progress", 'placeholder="0"')}
+    <div class="gq wide"${v.kind === "build" ? "" : " hidden"}>${field("By Mar 31", "q1", 'placeholder="even"')}${field("By Jun 30", "q2", 'placeholder="even"')}${field("By Sep 30", "q3", 'placeholder="even"')}
+      <p class="note">Running totals. Leave all three blank for even quarters.</p></div>
+    ${field("By", "due", 'type="date"')}${field("Year", "year", 'type="number" min="2000" max="2100" required')}
+    <p class="note wide">Leave the number out for a goal you just check off.</p>
+    <div class="gbtns wide"><button type="submit" class="chip on">${g ? "Save" : "Add"}</button><button type="button" class="chip" data-gcancel>Cancel</button>${g ? `<button type="button" class="chip gdel" data-gremove="${g.id}">Remove</button>` : ""}</div></form>`;
+}
+function goalRow(g, typed){
+  const open = goalOpen === g.id, hasNum = g.target != null, bits = [];
+  const limit = g.kind === "limit", cp = g.checkpoint;
+  if(hasNum && g.progress == null) bits.push(`${limit ? "limit" : "goal"} ${gNum(g.target, g.unit)}, nothing entered yet`);
+  else if(hasNum) bits.push(limit ? `${gNum(g.progress, g.unit)} so far, limit ${gNum(g.target, g.unit)}` : `${gNum(g.progress, g.unit)} of ${gNum(g.target, g.unit)}`);
+  if(g.reached) bits.push(`<span class="g">${limit ? "held" : "reached"}</span>`);
+  else {
+    if(cp) bits.push(cp.behind ? `<span class="r">${gNum(cp.amount, g.unit)} was due ${gDate(cp.date)}</span>` : `next: ${gNum(cp.amount, g.unit)} by ${gDate(cp.date)}`);
+    if(g.due) bits.push(`${g.late ? '<span class="r">was due' : "<span>by"} ${gDate(g.due)}</span>`);
+  }
+  const side = limit ? (g.over ? `<span class="gpct r">over</span>` : g.reached ? "" : g.progress == null ? "" : `<span class="gpct">holding</span>`) : hasNum && g.progress != null ? `<span class="gpct">${g.pct}%</span>` : "";
+  return `<div class="goal ${g.reached ? "reached" : ""} ${limit ? "limit" : ""} ${g.over ? "over" : ""}"><div class="gtop">
+      ${hasNum ? "" : `<button class="gchk" data-g${g.reached ? "undo" : "done"}="${g.id}" aria-label="${g.reached ? "Mark not reached" : "Mark reached"}: ${esc(g.title)}">${g.reached ? "✓" : ""}</button>`}
+      <button class="gmain" data-gopen="${g.id}" aria-expanded="${open}"><span>${esc(g.title)}</span>${side}${bits.length ? `<small>${bits.join(" · ")}</small>` : ""}</button></div>
+    ${hasNum ? `<div class="gbar"><b style="width:${g.pct}%"></b>${g.kind === "build" ? [1,2,3].map(n => `<i style="left:${g.quarters[0] == null ? n*25 : g.quarters[n-1]/g.target*100}%"></i>`).join("") : ""}</div>` : ""}${open ? goalFormHtml(g, typed) : ""}</div>`;
+}
+function renderGoals(keepTyped){
+  const typed = keepTyped && goalForm() ? Object.fromEntries(new FormData(goalForm())) : null;
+  $("goalMsg").textContent = ""; $("goalNew").hidden = !GOALS || goalOpen === "new";
+  if(!GOALS){ $("goalList").innerHTML = `<p class="note">Couldn't load your goals.</p>`; return; }
+  $("goalTitle").textContent = `Company goals ${GOALS.year}`;
+  $("goalHead").textContent = GOALS.total ? `${GOALS.reached}/${GOALS.total} reached` : "";
+  $("goalStat").innerHTML = `<b>${GOALS.total ? `${GOALS.reached}/${GOALS.total}` : "–"}</b>${GOALS.year} goals`;
+  $("goalYears").hidden = GOALS.years.length < 2;
+  $("goalYears").innerHTML = GOALS.years.map(y => `<button class="chip ${y === GOALS.year ? "on" : ""}" data-gyear="${y}" aria-pressed="${y === GOALS.year}">${y}</button>`).join("");
+  $("goalList").innerHTML = (GOALS.items.map(g => goalRow(g, typed)).join("") || (goalOpen === "new" ? "" : `<p class="note">No goals for ${GOALS.year} yet.</p>`))
+    + (goalOpen === "new" ? `<div class="goal">${goalFormHtml(null, typed)}</div>` : "");
+}
+async function goalApi(path, body){       // true once it's saved; otherwise says why and leaves the form as it was
+  try { const j = await post(path, {year:GOALS.year, ...body});
+    if(!j.ok){ $("goalMsg").textContent = j.error || "That didn't save."; return false; }
+    GOALS = j.list; return true;
+  } catch(e){ $("goalMsg").textContent = "That didn't save. Check your connection, or sign in again."; return false; }
+}
+$("goalNew").addEventListener("click", () => { goalOpen = "new"; renderGoals(); goalForm().elements.title.focus(); });
+$("goalStat").addEventListener("click", () => $("goalPanel").scrollIntoView({behavior:"smooth", block:"center"}));
+$("goalPanel").addEventListener("click", async e => {
+  const b = e.target.closest("[data-gopen],[data-gdone],[data-gundo],[data-gyear],[data-gcancel],[data-gremove]"); if(!b) return;
+  const d = b.dataset;
+  if(d.gopen){ goalOpen = goalOpen === +d.gopen ? null : +d.gopen; renderGoals(); }
+  else if(d.gcancel !== undefined){ goalOpen = null; renderGoals(); }
+  else if(d.gdone || d.gundo){ if(await goalApi(`/goals/${d.gdone || d.gundo}/${d.gdone ? "done" : "undo"}`)) renderGoals(true); }
+  else if(d.gremove){ const g = GOALS.items.find(x => x.id === +d.gremove);
+    if(g && confirm(`Remove "${g.title}"? This can't be undone.`) && await goalApi(`/goals/${g.id}/remove`)){ goalOpen = null; renderGoals(); } }
+  else { try { const r = await fetch(`/goals.json?year=${d.gyear}`, {credentials:"same-origin"}); GOALS = await r.json(); goalOpen = null; renderGoals(); }
+    catch(err){ $("goalMsg").textContent = "Couldn't load that year. Check your connection and try again."; } }
+});
+$("goalPanel").addEventListener("change", e => { if(e.target.name === "kind") goalForm().querySelector(".gq").hidden = e.target.value !== "build"; });
+$("goalPanel").addEventListener("submit", async e => { e.preventDefault(); const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+  if(await goalApi(goalOpen === "new" ? "/goals/add" : `/goals/${goalOpen}/update`, Object.fromEntries(new FormData(e.target)))){ goalOpen = null; renderGoals(); }
+  else btn.disabled = false; });
+
 // ---------- rail + header ----------
 function refreshCounts(){
   const all = tasks.length, late = tasks.filter(t => t.band === "late").length, wait = tasks.filter(t => t.waiting).length;
@@ -765,10 +878,10 @@ function frame(){
   placeLabels();
   requestAnimationFrame(frame);
 }
-buildLighthouse(); renderMusts(); refreshCounts(); frame();
+buildLighthouse(); renderMusts(); refreshCounts(); frame(); renderGoals();
 
 // refresh the data every 10 minutes when you're not in the middle of something
-setInterval(() => { if($("sheet").hidden && document.activeElement !== $("q") && document.activeElement !== $("mustInput")) location.reload(); }, 600000);
+setInterval(() => { if($("sheet").hidden && goalOpen === null && document.activeElement !== $("q") && document.activeElement !== $("mustInput")) location.reload(); }, 600000);
 })();
 </script>
 """
