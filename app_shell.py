@@ -47,6 +47,7 @@ APP_HEAD = f"""
 TABS = (
     ("sphere", "/", "ti-building-skyscraper", "Home"),
     ("projects", "/projects", "ti-folders", "Projects"),
+    ("goals", "/goals", "ti-flag", "Goals"),
     ("leads", "/leads", "ti-target-arrow", "Leads"),
     ("emails", "/emails", "ti-mail", "Email"),
     ("meetings", "/meetings", "ti-users-group", "Meet"),
@@ -91,7 +92,7 @@ MOBILE_CSS = """
             }
             .tabbar a {
                 flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
-                color: #9993D0; text-decoration: none; font-size: 11px; padding: 6px 0;
+                color: #9993D0; text-decoration: none; font-size: 10px; letter-spacing: -0.3px; padding: 6px 0;
                 -webkit-tap-highlight-color: transparent;
             }
             .tabbar a { min-width: 0; }

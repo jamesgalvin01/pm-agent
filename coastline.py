@@ -35,7 +35,7 @@ TEMPLATE = r"""
 #cst .hello{font-size:17px;font-weight:600;letter-spacing:-.01em}
 #cst .hello small{display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:1px}
 #cst .stats{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
-#cst .stat{background:rgba(12,10,38,.7);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:12.5px;color:#CBC7F0;cursor:pointer;font-family:inherit}
+#cst .stat{background:rgba(12,10,38,.7);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:12.5px;color:#CBC7F0;cursor:pointer;font-family:inherit;text-decoration:none}
 #cst .stat b{font-variant-numeric:tabular-nums;color:var(--ink);margin-right:4px}
 #cst .stat.late b{color:var(--late)} #cst .stat.wait b{color:var(--wait)} #cst .stat.cy b{color:var(--cyan)} #cst .stat.gold b{color:var(--gold)}
 #cst .stat:hover{border-color:var(--accent)}
@@ -168,6 +168,7 @@ TEMPLATE = r"""
       <button class="stat wait" data-list="wait"><b id="sWait">0</b>waiting</button>
       <button class="stat gold" data-open="today"><b id="sToday">–</b>today</button>
       <button class="stat cy" data-open="inbox"><b id="sUnread">–</b>unread</button>
+      <a class="stat" id="goalStat" href="/goals"><b>–</b>goals</a>
     </div>
   </div>
   <div class="grid">
@@ -676,6 +677,7 @@ $("mustAdd").addEventListener("submit", e => { e.preventDefault(); const v = $("
   mustApi("/musts/add", id ? {task_id:id} : {title:v}, j => "Added to today's list" + (j.bumped ? `; bumped: ${short(j.bumped,30)}` : "")).then(j => { if(j && j.ok) $("mustInput").value = ""; }); });
 
 // ---------- rail + header ----------
+if(DATA.goals && DATA.goals.total) $("goalStat").innerHTML = `<b>${DATA.goals.reached}/${DATA.goals.total}</b>${DATA.goals.year} goals`;
 function refreshCounts(){
   const all = tasks.length, late = tasks.filter(t => t.band === "late").length, wait = tasks.filter(t => t.waiting).length;
   $("sOpen").textContent = all; $("sLate").textContent = late; $("sWait").textContent = wait;
